@@ -3,11 +3,18 @@
 - 실습 환경: Ubuntu 26.04.1 LTS (일반 계정 `x`, `sudo` 미사용)
 - 실습 범위: `/srv/practice` 내부
 
+## 요약: 오류 원문 · 복구 명령 · 재확인 결과
+
+| 실패 유형 (대상) | 오류 메시지 원문 | 복구 명령어 | 재확인 결과 |
+| --- | --- | --- | --- |
+| 읽기 거부 (`secret.txt`) | `cat: /srv/practice/secret.txt: Permission denied` | `chmod 644 /srv/practice/secret.txt` | `cat` 실행 시 `secret data` 출력 (`-rw-r--r--`) |
+| 실행 거부 (`run.sh`) | `bash: /srv/practice/run.sh: 허가 거부` (종료 코드 `126`) | `chmod u+x /srv/practice/run.sh` | 실행 시 `x` 출력 (종료 코드 `0`) |
+| 디렉토리 진입 거부 (`locked`) | `bash: cd: /srv/practice/locked: 허가 거부` | `chmod 755 /srv/practice/locked` | `cd` 진입 및 `note.txt`(`inside locked`) 읽기 성공 |
+
 ## 1. 읽기 거부 (`/srv/practice/secret.txt`)
 
+- **한 줄 정리:** `cat: /srv/practice/secret.txt: Permission denied` -> `chmod 644 /srv/practice/secret.txt` -> `cat`으로 `secret data` 출력 확인 (`-rw-r--r--`)
 - **재현 조건:** 파일 권한을 `000`(`----------`)으로 변경
-- **오류 메시지 원문:** `cat: /srv/practice/secret.txt: Permission denied`
-- **복구 명령어:** `chmod 644 /srv/practice/secret.txt`
 
 ```text
 x@Ubuntu:~$ echo "secret data" > /srv/practice/secret.txt
@@ -25,9 +32,8 @@ secret data
 
 ## 2. 실행 거부 (`/srv/practice/run.sh`)
 
+- **한 줄 정리:** `bash: /srv/practice/run.sh: 허가 거부` (종료 코드 `126`) -> `chmod u+x /srv/practice/run.sh` -> 실행 시 `x` 출력 및 종료 코드 `0` 확인
 - **재현 조건:** 2줄 셸 파일 생성 후 권한을 `755` -> `644`(`-rw-r--r--`)로 변경하여 소유자 `x` 제거
-- **오류 메시지 원문:** `bash: /srv/practice/run.sh: 허가 거부` (종료 코드 `126`)
-- **복구 명령어:** `chmod u+x /srv/practice/run.sh` (종료 코드 `0`)
 
 ```text
 x@Ubuntu:~$ printf '#!/bin/bash\nwhoami\n' > /srv/practice/run.sh
@@ -55,9 +61,8 @@ x
 
 ## 3. 디렉토리 진입 거부 (`/srv/practice/locked`)
 
+- **한 줄 정리:** `bash: cd: /srv/practice/locked: 허가 거부` -> `chmod 755 /srv/practice/locked` -> `cd` 진입 및 `inside locked` 출력 확인
 - **재현 조건:** 디렉토리 권한을 `644`(`drw-r--r--`)로 변경하여 `r`은 남기고 `x`만 제거
-- **오류 메시지 원문:** `bash: cd: /srv/practice/locked: 허가 거부`
-- **복구 명령어:** `chmod 755 /srv/practice/locked`
 
 ```text
 x@Ubuntu:~$ mkdir -p /srv/practice/locked
@@ -76,11 +81,12 @@ inside locked
 
 ## 4. 같은 오류 메시지의 원인을 구분하는 점검 절차
 
-세 상황 모두 `Permission denied` 또는 `허가 거부`로 같은 문구가 나오지만, 아래 순서로 확인해 원인을 구분한다.
+1. `whoami` / `id`로 현재 명령어를 실행하는 계정과 소속 그룹을 확인한다.
+2. 파일은 `ls -l`, 디렉토리는 `ls -ld`로 유형(`-`/`d`)과 소유자·그룹·권한 9자리를 확인한다.
+3. 권한 검사는 **소유자 -> 그룹 -> 기타** 중 처음 맞는 한 부류에서만 끝나므로, 일치하는 자리의 빠진 비트만 보고 원인을 판별한다.
 
-1. `whoami`, `id`로 현재 명령어를 실행하는 계정과 소속 그룹을 확인한다.
-2. 대상이 파일이면 `ls -l`, 디렉토리이면 `ls -ld`로 맨 앞 글자(`-` 일반 파일, `d` 디렉토리), 소유자/그룹, 권한 9자리를 확인한다.
-3. 권한 검사는 **소유자 -> 그룹 -> 기타** 순서에서 처음 맞는 한 부류에서만 끝난다. 이번 3종은 모두 소유자(`x`)와 일치하므로 앞 세 자리(`owner`)만 보고 판단한다.
-   - `secret.txt`: `-` (파일), `----------` -> 읽기(`r`) 없음 -> 읽기 거부
-   - `run.sh`: `-` (파일), `-rw-r--r--` -> 실행(`x`) 없음 -> 실행 거부 (`echo $?`가 `126`)
-   - `locked`: `d` (디렉토리), `drw-r--r--` -> 진입(`x`) 없음 -> 디렉토리 진입 거부
+| 대상 | 유형 | 당시 권한 | 적용 부류(처음 일치) · 빠진 비트 | 원인 판별 |
+| --- | --- | --- | --- | --- |
+| `secret.txt` | `-` (파일) | `----------` | 소유자(`x`) · `r` 없음 | 읽기 거부 |
+| `run.sh` | `-` (파일) | `-rw-r--r--` | 소유자(`x`) · `x` 없음 | 실행 거부 (`$?` = `126`) |
+| `locked` | `d` (디렉토리) | `drw-r--r--` | 소유자(`x`) · `x` 없음 | 디렉토리 진입 거부 |
